@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="Jay Sabins Scripts" commit="a454f85c3cb72ae8a3f5f74f29c2022ea83ef7c0">
+<index version="1" name="Jay Sabins Scripts" commit="00c120f5a0a0e77f37959c89f4d11a15262d16c3">
   <category name="Batch Tools">
     <reapack name="jsabins_Folder_Batch.lua" type="script" desc="Folder Batch Processor">
       <metadata>
@@ -232,6 +232,36 @@ Accent color (gear button) for the Apply button, sliders, checkmarks and volume 
       <version name="1.0.0" author="Jay Sabins" time="2026-11-06T23:00:51Z">
         <changelog><![CDATA[Initial public release]]></changelog>
         <source main="main">https://github.com/jaysabins/ReaScripts/raw/c856c6b670dd44e90ed324b442270fdbb0bbb0da/Loudness/jsabins_Utility_LoudnessAnalyzer_SelectedItems.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <category name="MIDI">
+    <reapack name="jsabins_Scale MIDI.lua" type="script" desc="Scale MIDI (keep live MIDI notes in a key and scale)">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \sa180 \li0 \fi0 \outlinelevel0 \b \fs36 Scale MIDI\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Keeps the notes you play in key, like a "scale" MIDI effect in other DAWs. Pick a root note and a scale, then play: any note outside the scale is moved to a note in it.\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 A Lua script can't change MIDI while you play, so this window works with a small JSFX ("Scale MIDI (key lock)") that does the remapping on the track. The script writes the JSFX into REAPER's Effects folder (Effects\\jsabins) the first time it runs, adds it to the tracks you pick, and keeps every track's key and scale in step with the window.\par}
+{\pard \ql \f0 \sa0 \li360 \fi-360 \bullet \tx360\tab Input FX: the notes are fixed on the way in, so what gets recorded is already in key.\par}
+{\pard \ql \f0 \sa0 \li360 \fi-360 \bullet \tx360\tab Track FX: the item records exactly what you played, and you hear it in key (on playback too, so you can change the key later).\sa180\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Out-of-scale notes: Nearest (a tie goes down), Down, Up or Mute. Transpose shifts what you play before it's fitted to the scale, so the result always stays in the scale. Fold keeps every note within 6 semitones of the key you pressed.\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Click a key on the keyboard picture to add it to the scale or take it out (that makes a Custom scale). The key and scale are saved with the project (inside the JSFX).\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Requires ReaImGui (ReaPack > ReaTeam Extensions). Same look as Wwise Tool.\par}
+{\pard \ql \f0 \sa180 \li0 \fi0 Guide: https://github.com/jaysabins/reascripts/blob/main/MIDI/jsabins_Scale_MIDI_README.md\par}
+}
+]]></description>
+      </metadata>
+      <version name="1.0.0" author="Jay Sabins" time="2026-12-02T00:17:21Z">
+        <changelog><![CDATA[First release. Pick a root note and a scale, and every note you play on a MIDI keyboard
+comes out in that key: notes outside the scale move to the nearest note in it (or always
+down, always up, or are muted). Transpose and Fold. Click keys on the keyboard picture to
+make your own scale. Adds a small JSFX to the selected tracks (Input FX or Track FX), keeps
+every track in the same key, and shows the last note you played and where it went.
+Same style as Wwise Tool and Color Palette, with its own Appearance settings.]]></changelog>
+        <source main="main">https://github.com/jaysabins/reascripts/raw/00c120f5a0a0e77f37959c89f4d11a15262d16c3/MIDI/jsabins_Scale%20MIDI.lua</source>
       </version>
     </reapack>
   </category>
