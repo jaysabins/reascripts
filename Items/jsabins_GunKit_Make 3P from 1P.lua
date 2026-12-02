@@ -1,12 +1,9 @@
 -- @description GunKit: Make 3P from 1P
 -- @author Jay Sabins
--- @version 2.0.0
+-- @version 2.0.1
 -- @changelog
---   Now works from selected folder items instead of whole tracks.
---   Select the 1P folder items of the shots you want and run: each shot's 3P copy is placed right after it on the timeline, on a 3P track group, and everything later in the project moves right to make room (items, regions, markers, automation).
---   A region named like the shot's original region (1P -> 3P) is added around the 3P copy.
---   The 3P track group is made the first time and reused after that, so running it on more shots doesn't create more tracks.
---   Fixed layers coming out staggered: items are now collected before anything moves.
+--   Several folder items selected inside one region (a burst) are now copied as one sound with one 3P region, instead of one region per shot.
+--   No more "no Pre track found" message; a group without Pre is fine.
 -- @about
 --   Makes third-person (3P) versions of first-person (1P) gun shots.
 --
@@ -236,8 +233,6 @@ local function create_3p_group(parent, notes)
   if role.pre then
     local a, b = subtree(role.pre)
     for k = a, b do delete[dup[k].tr] = true end
-  else
-    notes[#notes + 1] = track_name(parent) .. ": no Pre track found"
   end
 
   local body_tracks, thump_tracks = {}, {}
@@ -429,14 +424,14 @@ end
 
 -- 2. Shots: selected items that overlap in time form one shot
 table.sort(sel, function(a, b) return a.s < b.s end)
-local shots = {}
+local raw = {}
 for _, it in ipairs(sel) do
-  local cur = shots[#shots]
+  local cur = raw[#raw]
   if cur and it.s <= cur.e + EPS then
     if it.e > cur.e then cur.e = it.e end
     if not cur.gset[it.g] then cur.gset[it.g] = true; cur.groups[#cur.groups + 1] = it.g end
   else
-    shots[#shots + 1] = { s = it.s, e = it.e, gset = { [it.g] = true }, groups = { it.g } }
+    raw[#raw + 1] = { s = it.s, e = it.e, gset = { [it.g] = true }, groups = { it.g } }
   end
 end
 
@@ -458,6 +453,23 @@ local function region_for(s, e)
     i = i + 1
   end
   return best
+end
+
+-- Shots inside the same region are one sound (a burst, say): they're copied
+-- together, keep their spacing and get one 3P region.
+local shots = {}
+for _, sh in ipairs(raw) do
+  sh.rgn = region_for(sh.s, sh.e)
+  local cur = shots[#shots]
+  if cur and cur.rgn and sh.rgn
+     and math.abs(cur.rgn.pos - sh.rgn.pos) <= EPS and math.abs(cur.rgn.rend - sh.rgn.rend) <= EPS then
+    if sh.e > cur.e then cur.e = sh.e end
+    for _, g in ipairs(sh.groups) do
+      if not cur.gset[g] then cur.gset[g] = true; cur.groups[#cur.groups + 1] = g end
+    end
+  else
+    shots[#shots + 1] = sh
+  end
 end
 
 r.Undo_BeginBlock()
@@ -482,7 +494,7 @@ local new_items = {}
 local made = 0
 for si = #shots, 1, -1 do
   local shot = shots[si]
-  local rgn = region_for(shot.s, shot.e)
+  local rgn = shot.rgn
   local bs, be = shot.s, shot.e
   if rgn then bs = math.min(bs, rgn.pos); be = math.max(be, rgn.rend) end
   local insert_at = be
