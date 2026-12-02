@@ -1,21 +1,15 @@
 -- @description Wwise Tool (send REAPER audio to Wwise)
 -- @author Jay Sabins
--- @version 1.29.0
+-- @version 1.30.0
 -- @changelog
---   The Destination path and Originals location are now saved with the REAPER project
---   instead of in the tabs and presets. Switching projects brings back that project's own,
---   every tab in a project uses the same ones, and a project that has none yet starts with
---   them empty and an orange note, so you can't import into the last project's place by
---   accident. Projects from older versions keep the destination they were last using.
---   Settings presets no longer change the Destination or Originals location.
---   The preview's Originals file column shows whether each WAV replaces a file already in
---   the Wwise project's Originals folder (orange) or is a new file (green). Hover a file for
---   the full path and which it is; hover the column header for the key.
---   Set Initial Delay from layer timing now handles partial shots (e.g. sending only the
---   Tail again): the shot is measured from its other layers on the timeline (tracks in the
---   same folder) even when they aren't selected. If they aren't on the timeline either, the
---   first selected layer keeps the Initial Delay it already has in Wwise instead of 0 (the
---   preview shows "kept").
+--   Faster transfers. Calls to Wwise are grouped: the templates, streaming, loop and
+--   Initial Delay settings, removing replaced audio sources, closing the undo group and
+--   selecting in Wwise now go out in a few curl runs instead of one per call (starting
+--   curl is the slow part on Windows). Streaming, loop and Initial Delay are set in a
+--   single call. Sending the same Sounds again skips asking Wwise what already exists
+--   when the preview already knows. The Auto channels mono check is about 4x faster.
+--   The window keeps drawing during a transfer, and the Transfer button shows the step
+--   under way (Rendering, Importing into Wwise, Applying templates and properties...).
 -- @provides
 --   [main] jsabins_Wwise Tool - Quick send.lua
 --   [nomain] jsabins_WwiseTool_core.lua
@@ -2080,7 +2074,9 @@ local function do_transfer()
   local t0 = r.time_precise()
   bg_task = nil; connecting = false
   transfer_task = coroutine.create(function()
-    summary = core.transfer(s2, conn, function(msg) status_line = msg end)
+    -- The preview's cache of what exists in Wwise (keyed by full path) lets a repeat send
+    -- skip asking again. The transfer only reads it.
+    summary = core.transfer(s2, conn, function(msg) status_line = msg end, known_existing)
     summary.seconds = r.time_precise() - t0
     summary.destination = s2.destination
     status_line = ""
@@ -2126,7 +2122,9 @@ local function section_transfer(bw)
     ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0xFFFFFFFF)
   end
   -- Same corners as the other buttons (Settings > Appearance > Buttons, fields and panels).
-  if ImGui.Button(ctx, transfer_task and "Transferring..." or "Transfer to Wwise", bw, UI.TRANSFER_H) and not transfer_task then do_transfer() end
+  -- While it runs, the button shows the step under way. "###" keeps the same ID as the label changes.
+  local label = transfer_task and (status_line ~= "" and status_line or "Transferring...") or "Transfer to Wwise"
+  if ImGui.Button(ctx, label .. "###transfer", bw, UI.TRANSFER_H) and not transfer_task then do_transfer() end
   if busy then ImGui.EndDisabled(ctx) else ImGui.PopStyleColor(ctx, 4) end
   -- Tooltip: the latest message (transfer progress, a preset or folder problem), then why it's greyed out.
   local tip = (status_line ~= "" and why and status_line ~= why) and (status_line .. "\n" .. why) or

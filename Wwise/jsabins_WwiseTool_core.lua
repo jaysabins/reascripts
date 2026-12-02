@@ -773,6 +773,70 @@ function M.waapi(uri, args, options, timeout)
   return waapi_http(uri, args, options, timeout)
 end
 
+-- A quoted value for a curl config file (backslashes and quotes escaped).
+local function cfg_quote(v) return '"' .. tostring(v):gsub('\\', '\\\\'):gsub('"', '\\"') .. '"' end
+
+-- Several WAAPI calls, in order, from ONE curl run (a config file with "next" between
+-- the requests). Starting curl.exe is the slow part of a call on Windows, so this saves
+-- that for every call after the first. calls: { { uri, args, options }, ... }.
+-- Returns { { result, error, error code }, ... } in the same order.
+function M.waapi_many(calls, timeout)
+  timeout = timeout or 120
+  local out = {}
+  if #calls == 0 then return out end
+  if #calls == 1 then
+    out[1] = { M.waapi(calls[1][1], calls[1][2], calls[1][3], timeout) }
+    return out
+  end
+  local bases, lines = {}, {}
+  local url = string.format("http://127.0.0.1:%d/waapi", math.floor(tonumber(M.http_port) or 8090))
+  for i, c in ipairs(calls) do
+    local base = write_request(c[1], c[2], c[3])
+    if not base then
+      for _, b in ipairs(bases) do os.remove(b .. ".json") end
+      for j = 1, #calls do out[j] = { nil, "Could not write a temp file in " .. TMP } end
+      return out
+    end
+    bases[i] = base
+    os.remove(base .. ".out")
+    if i > 1 then lines[#lines + 1] = "next" end
+    lines[#lines + 1] = "silent"
+    lines[#lines + 1] = "show-error"
+    lines[#lines + 1] = "max-time = " .. string.format("%g", timeout)
+    lines[#lines + 1] = "request = POST"
+    lines[#lines + 1] = "header = " .. cfg_quote("Content-Type: application/json")
+    lines[#lines + 1] = "data-binary = " .. cfg_quote("@" .. base .. ".json")
+    lines[#lines + 1] = "output = " .. cfg_quote(base .. ".out")
+    lines[#lines + 1] = "write-out = " .. cfg_quote("HTTP=%{http_code};")
+    lines[#lines + 1] = "url = " .. cfg_quote(url)
+  end
+  local cfg = bases[1] .. ".cfg"
+  local f = io.open(cfg, "wb")
+  if f then f:write(table.concat(lines, "\n"), "\n"); f:close() end
+  local res = f and r.ExecProcess(CURL .. ' -K "' .. cfg .. '"', math.floor((timeout * #calls + 5) * 1000))
+  os.remove(cfg)
+  local code, text = (res or ""):match("^(%-?%d+)\r?\n?(.*)$")
+  text = text or ""
+  local codes = {}
+  for h in text:gmatch("HTTP=(%d+);") do codes[#codes + 1] = tonumber(h) end
+  local curl_msg = text:gsub("HTTP=%d+;", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  for i, base in ipairs(bases) do
+    os.remove(base .. ".json")
+    local body
+    local bf = io.open(base .. ".out", "rb")
+    if bf then body = bf:read("*a"); bf:close(); os.remove(base .. ".out") end
+    local http = codes[i] or 0
+    if not res then out[i] = { nil, "curl did not run." }
+    elseif http > 0 then out[i] = { parse_reply(0, body or "", http) }
+    else
+      -- This request got no answer: report it like a single call would.
+      local ec = tonumber(code) or 0
+      out[i] = { parse_reply(ec ~= 0 and ec or 7, curl_msg ~= "" and curl_msg or "no reply", 0) }
+    end
+  end
+  return out
+end
+
 -- Connection info: version, project name, languages, root path.
 -- `timeout` caps each call (default: the usual long WAAPI timeout). Inside a coroutine
 -- (the window) it yields between calls, so each frame waits for at most one call.
@@ -1733,13 +1797,18 @@ function M.set_props(objs, timeout)
   return n, (n < #objs) and last or nil
 end
 
--- Write Initial Delay (seconds) on Wwise objects given by path. Returns count, error.
-function M.apply_delays(delays, timeout)
+-- Objects for set_props that write Initial Delay (seconds) on Wwise objects given by path.
+function M.delay_objs(delays)
   local objs = json.array()
-  for path, v in pairs(delays) do
+  for path, v in pairs(delays or {}) do
     objs[#objs + 1] = { object = path, ["@InitialDelay"] = math.floor(v * 10000 + 0.5) / 10000 }
   end
-  return M.set_props(objs, timeout)
+  return objs
+end
+
+-- Write Initial Delay (seconds) on Wwise objects given by path. Returns count, error.
+function M.apply_delays(delays, timeout)
+  return M.set_props(M.delay_objs(delays), timeout)
 end
 
 -- WAAPI type names mapped to the names the tool uses for its rows (and tags/colors).
@@ -1951,8 +2020,9 @@ function M.own_loop_override(s, plan, path) return own_override("loops", s, plan
 function M.set_loop_override(s, plan, path, mode) set_override("loops", s, plan, path, mode) end
 function M.count_loop_overrides(s) return count_overrides("loops", s) end
 
--- Turn looping on (infinite) or off on the imported Sounds. Returns how many were turned on and off, plus an error.
-function M.apply_loops(s, plan, timeout)
+-- Objects for set_props that turn looping on (infinite) or off on the imported Sounds,
+-- plus how many are turned on and off.
+function M.loop_objs(s, plan)
   local objs, on, off = json.array(), 0, 0
   for _, e in ipairs(plan.entries or {}) do
     if e.plain and e.file and not e.unresolved then
@@ -1966,6 +2036,12 @@ function M.apply_loops(s, plan, timeout)
       end
     end
   end
+  return objs, on, off
+end
+
+-- Turn looping on (infinite) or off on the imported Sounds. Returns how many were turned on and off, plus an error.
+function M.apply_loops(s, plan, timeout)
+  local objs, on, off = M.loop_objs(s, plan)
   local n, err = M.set_props(objs, timeout)
   if n == 0 and err then return 0, 0, err end
   return on, off, err
@@ -1983,8 +2059,9 @@ function M.wanted_streaming(s, plan, e)
   return nil, "short"
 end
 
--- Turn streaming on/off on the imported Sounds. Returns how many were turned on and off, plus an error.
-function M.apply_streaming(s, plan, timeout)
+-- Objects for set_props that turn streaming on/off on the imported Sounds, plus how many
+-- are turned on and off.
+function M.streaming_objs(s, plan)
   local objs, on, off = json.array(), 0, 0
   for _, e in ipairs(plan.entries or {}) do
     if e.plain and e.file and not e.unresolved then
@@ -2006,6 +2083,12 @@ function M.apply_streaming(s, plan, timeout)
       end
     end
   end
+  return objs, on, off
+end
+
+-- Turn streaming on/off on the imported Sounds. Returns how many were turned on and off, plus an error.
+function M.apply_streaming(s, plan, timeout)
+  local objs, on, off = M.streaming_objs(s, plan)
   local n, err = M.set_props(objs, timeout)
   if n == 0 and err then return 0, 0, err end
   return on, off, err
@@ -2092,16 +2175,17 @@ end
 M.LR_MATCH_DB = -90
 function M.wav_lr_match(path, info)
   if info.chans ~= 2 then return false end
-  local pat = frame_pattern(info.bytes)
   local sf = SAMPLE_FMT[info.tag][info.bytes]
   local two = sf .. sf:gsub("^<", "")
   local full = info.tag == 3 and 1 or (info.bytes == 1 and 128 or 2 ^ (info.bytes * 8 - 1))
   local tol = math.max(full * 10 ^ (M.LR_MATCH_DB / 20), info.tag == 3 and 0 or 2)
+  -- Fast path: "(xxx)%1" matches one frame whose right sample repeats the left one exactly.
+  -- gsub only ever matches whole frames back to back from the start, so the block comes
+  -- back empty only when every frame matches; any other frame leaves bytes behind.
+  local same = "(" .. string.rep(".", info.bytes) .. ")%1"
   local diff
   local ok = each_block(path, info, function(b)
-    local L = b:gsub(pat, "%1")
-    local R = b:gsub(pat, "%2")
-    if L == R then return true end
+    if b:gsub(same, "") == "" then return true end
     for i = 1, #b, info.align do
       local a, c = string.unpack(two, b, i)
       local d = math.abs(a - c)
@@ -2238,13 +2322,17 @@ M.apply_channels = apply_channels
 -- that a new one with the same name has taken over from.
 
 -- { [lowercase Sound path] = { { id =, name = }, ... } } for the given Sound paths.
-function M.sound_sources(paths, timeout)
-  local out = {}
-  if #paths == 0 then return out end
-  local res = M.waapi("ak.wwise.core.object.get",
+-- The WAAPI call that lists the audio sources of the Sounds at `paths` ({ uri, args, options }).
+local function sources_call(paths)
+  return { "ak.wwise.core.object.get",
     { from = { path = paths }, transform = { { select = { "children" } }, { where = { "type:isIn", json.array({ "AudioFileSource" }) } } } },
-    { ["return"] = { "id", "name", "path" } }, timeout)
+    { ["return"] = { "id", "name", "path" } } }
+end
+
+-- Its reply as { [lowercase Sound path] = { { id =, name = }, ... } }, or nil when it failed.
+local function parse_sources(res)
   if not res then return nil end
+  local out = {}
   for _, o in ipairs(res["return"] or {}) do
     local parent = o.path and o.path:match("^(.*)\\[^\\]+$")
     if parent and o.id then
@@ -2256,6 +2344,12 @@ function M.sound_sources(paths, timeout)
   return out
 end
 
+function M.sound_sources(paths, timeout)
+  if #paths == 0 then return {} end
+  local c = sources_call(paths)
+  return parse_sources(M.waapi(c[1], c[2], c[3], timeout))
+end
+
 -- Source name to put in the import path for an existing Sound.
 local function existing_source_name(list, file)
   if not list or #list == 0 then return nil end
@@ -2265,8 +2359,8 @@ local function existing_source_name(list, file)
   return nil
 end
 
--- Delete older sources that a newer one with the same name replaced. Returns count.
-local function remove_replaced_sources(before, after)
+-- Ids of older sources that a newer one with the same name replaced (to delete).
+local function replaced_sources(before, after)
   local del = json.array()
   for k, now in pairs(after or {}) do
     local old = before[k]
@@ -2280,11 +2374,7 @@ local function remove_replaced_sources(before, after)
       end
     end
   end
-  local n = 0
-  for _, id in ipairs(del) do
-    if M.waapi("ak.wwise.core.object.delete", { object = id }) then n = n + 1 end
-  end
-  return n
+  return del
 end
 
 ----------------------------------------------------------------------
@@ -2486,9 +2576,41 @@ end
 -- File: Render project, using the most recent render settings, auto-close render dialog
 function M.render_command() r.Main_OnCommand(42230, 0) end
 
+-- Merge property lists for set_props into one list, one entry per object (later lists win).
+local function merge_props(lists)
+  local out, at = json.array(), {}
+  for _, list in ipairs(lists) do
+    for _, o in ipairs(list) do
+      local k = o.object:lower()
+      local m = at[k]
+      if not m then m = { object = o.object }; at[k] = m; out[#out + 1] = m end
+      for p, v in pairs(o) do if p ~= "object" then m[p] = v end end
+    end
+  end
+  return out
+end
+
+-- Are the REAPER items and tracks of the plan still there? (The window keeps drawing
+-- between steps, so the project could change during a transfer.)
+local function plan_still_valid(plan)
+  for _, e in ipairs(plan.entries) do
+    if e.item and not r.ValidatePtr(e.item, "MediaItem*") then return false end
+    if e.track and e.track ~= r.GetMasterTrack(0) and not r.ValidatePtr(e.track, "MediaTrack*") then return false end
+  end
+  return true
+end
+
 -- Run a full transfer. Returns a summary table.
-function M.transfer(s, conn, on_status)
-  local status = on_status or function() end
+-- `known` (optional) is the window's cache of what exists in Wwise (lowercase path -> id or
+-- false). When it already knows every object of the transfer exists (sending the same
+-- Sounds again), Wwise isn't asked again; anything not known to exist is always checked.
+-- Inside a coroutine (the window) it yields after each status message, so the window keeps
+-- drawing and shows which step is running.
+function M.transfer(s, conn, on_status, known)
+  local function status(msg)
+    if on_status then on_status(msg) end
+    if coroutine.isyieldable() then coroutine.yield() end
+  end
   local summary = { errors = {}, created = 0, imported = 0, templates = 0, objects = {}, timing = {} }
   local tmark = r.time_precise()
   local function lap(name)
@@ -2529,8 +2651,13 @@ function M.transfer(s, conn, on_status)
     return summary
   end
   lap("Read project")
-  status("Checking Wwise...")
-  local existing = M.mark_existing(plan)
+  -- Only what is known to exist is reused; Wwise is asked about everything else.
+  local cache = nil
+  if known then
+    cache = {}
+    for k, v in pairs(known) do if v then cache[k] = v end end
+  end
+  local existing = M.mark_existing(plan, nil, cache)
   lap("Check existing objects")
 
   -- Work out initial delays now: an import that replaces objects would lose the
@@ -2539,11 +2666,15 @@ function M.transfer(s, conn, on_status)
   if s.set_initial_delay then delays, warns = M.layer_delays(plan, s, M.read_delays) end
 
   status("Rendering...")
+  if not plan_still_valid(plan) then
+    summary.errors[#summary.errors + 1] = "The REAPER project changed while the transfer was starting. Nothing was sent; try again."
+    return summary
+  end
   local ok, rerr = do_render(s, plan)
   if not ok then summary.errors[#summary.errors + 1] = "Render failed: " .. tostring(rerr); return summary end
   lap("Render")
 
-  status("Checking mono and stereo...")
+  if s.mono_to_mono or M.count_channel_overrides(s) > 0 then status("Checking mono and stereo...") end
   apply_channels(s, plan, summary)
   if (summary.made_mono or 0) > 0 then
     summary.notes = summary.notes or {}
@@ -2562,17 +2693,23 @@ function M.transfer(s, conn, on_status)
     summary.notes[#summary.notes + 1] = "Auto channels kept these as they were: " .. table.concat(shown, "; ") ..
       (#k > 8 and string.format("; and %d more", #k - 8) or "") .. "."
   end
-  if (summary.channel_changes or 0) > 0 then lap("Mono/stereo") end
+  if s.mono_to_mono or M.count_channel_overrides(s) > 0 then lap("Mono/stereo") end
 
-  -- Audio sources the existing Sounds have now (see "Audio sources of existing Sounds").
-  local source_paths, sources_before = json.array(), nil
+  -- Audio sources of the existing Sounds (see "Audio sources of existing Sounds").
   -- SFX only: a Voice Sound has one source per language, often with the same name.
+  local source_paths = json.array()
   if s.conflict == "useExisting" and not s.leaf.voice then
     for _, e in ipairs(plan.entries) do
       if e.exists and e.plain and e.file and not e.unresolved then source_paths[#source_paths + 1] = e.plain end
     end
-    if #source_paths > 0 then sources_before = M.sound_sources(source_paths) end
   end
+
+  status("Importing into Wwise...")
+  -- One curl run: open the undo group and read the existing sources.
+  local first = { { "ak.wwise.core.undo.beginGroup" } }
+  if #source_paths > 0 then first[2] = sources_call(source_paths) end
+  local got = M.waapi_many(first)
+  local sources_before = #source_paths > 0 and parse_sources(got[2] and got[2][1]) or nil
 
   local imports = json.array()
   for _, e in ipairs(plan.entries) do
@@ -2589,10 +2726,11 @@ function M.transfer(s, conn, on_status)
       imports[#imports + 1] = im
     end
   end
-  if #imports == 0 then return summary end
+  if #imports == 0 then
+    M.waapi("ak.wwise.core.undo.endGroup", { displayName = "Wwise Tool (nothing imported)" })
+    return summary
+  end
 
-  status("Importing into Wwise...")
-  M.waapi("ak.wwise.core.undo.beginGroup")
   local args = {
     importOperation = s.conflict,
     default = { importLanguage = (s.leaf.voice and s.leaf.language ~= "") and s.leaf.language or "SFX" },
@@ -2616,13 +2754,6 @@ function M.transfer(s, conn, on_status)
     return summary
   end
   summary.imported = #imports
-  if sources_before then
-    local n = remove_replaced_sources(sources_before, M.sound_sources(source_paths) or {})
-    if n > 0 then
-      summary.notes = summary.notes or {}
-      summary.notes[#summary.notes + 1] = string.format("Removed %d older duplicate audio source%s.", n, n == 1 and "" or "s")
-    end
-  end
   lap("Wwise import")
 
   local ids = json.array()
@@ -2651,52 +2782,75 @@ function M.transfer(s, conn, on_status)
       add_target(s.leaf.template, e.plain)
     end
   end
+
+  -- Streaming, looping and Initial Delay go in one object.set, after the templates so a
+  -- template can't overwrite them.
+  local stream_objs, loop_objs, delay_objs = json.array(), json.array(), json.array()
+  if s.stream_auto or M.count_stream_overrides(s) > 0 then
+    stream_objs, summary.streaming_on, summary.streaming_off = M.streaming_objs(s, plan)
+  end
+  if M.count_loop_overrides(s) > 0 then
+    loop_objs, summary.loop_on, summary.loop_off = M.loop_objs(s, plan)
+  end
+  if s.set_initial_delay then delay_objs = M.delay_objs(delays) end
+  local props = merge_props({ stream_objs, loop_objs, delay_objs })
+
+  -- One curl run: the Sounds' sources now, every template, and the properties.
+  local calls, sources_at, templ = {}, nil, {}
+  if sources_before then calls[#calls + 1] = sources_call(source_paths); sources_at = #calls end
   for template, set in pairs(by_template) do
     local targets = json.array()
     for p in pairs(set) do targets[#targets + 1] = p end
-    status("Applying template " .. template .. "...")
-    local pr, perr = M.waapi("ak.wwise.core.object.pasteProperties", { source = template, targets = targets })
-    if pr then summary.templates = summary.templates + #targets
-    else summary.errors[#summary.errors + 1] = "Template " .. template .. ": " .. tostring(perr) end
+    calls[#calls + 1] = { "ak.wwise.core.object.pasteProperties", { source = template, targets = targets } }
+    templ[#templ + 1] = { at = #calls, template = template, n = #targets }
   end
-
-  if next(by_template) then lap("Property templates") end
-
-  -- Streaming (after templates, so a template can't overwrite it).
-  if s.stream_auto or M.count_stream_overrides(s) > 0 then
-    status("Setting streaming...")
-    local on, off, serr = M.apply_streaming(s, plan)
-    summary.streaming_on, summary.streaming_off = on, off
-    if serr then summary.errors[#summary.errors + 1] = "Streaming: " .. tostring(serr) end
-    lap("Streaming")
+  local props_at
+  if #props > 0 then calls[#calls + 1] = { "ak.wwise.core.object.set", { objects = props } }; props_at = #calls end
+  if #calls > 0 then
+    status(next(by_template) and "Applying templates and properties..." or "Setting properties...")
+    got = M.waapi_many(calls)
   end
-
-  -- Looping (after templates, so a template can't overwrite it).
-  if M.count_loop_overrides(s) > 0 then
-    status("Setting loops...")
-    local on, off, lerr = M.apply_loops(s, plan)
-    summary.loop_on, summary.loop_off = on, off
-    if lerr then summary.errors[#summary.errors + 1] = "Loop: " .. tostring(lerr) end
-    lap("Loop")
+  for _, t in ipairs(templ) do
+    local g = got[t.at] or {}
+    if g[1] then summary.templates = summary.templates + t.n
+    else summary.errors[#summary.errors + 1] = "Template " .. t.template .. ": " .. tostring(g[2]) end
   end
-
-  -- Initial delay from layer timing (after templates, so a template can't overwrite it).
+  if props_at then
+    local g = got[props_at] or {}
+    local perr = g[2]
+    -- Older Wwise (before 2022.1) has no object.set: set_props falls back to one call per property.
+    if not g[1] then local _; _, perr = M.set_props(props) end
+    if perr then
+      summary.errors[#summary.errors + 1] = "Streaming, loop or Initial Delay: " .. tostring(perr)
+      if #stream_objs > 0 then summary.streaming_on, summary.streaming_off = 0, 0 end
+      if #loop_objs > 0 then summary.loop_on, summary.loop_off = 0, 0 end
+    else
+      if #delay_objs > 0 then summary.delays = #delay_objs end
+    end
+  end
   if s.set_initial_delay then
-    status("Setting initial delays...")
-    local n, derr = M.apply_delays(delays)
-    summary.delays = n
     summary.notes = summary.notes or {}
     for _, w in ipairs(warns or {}) do summary.notes[#summary.notes + 1] = w end
-    if derr then summary.errors[#summary.errors + 1] = "Initial delay: " .. tostring(derr) end
-    lap("Initial delays")
   end
-  M.waapi("ak.wwise.core.undo.endGroup", { displayName = "Wwise Tool from REAPER" })
+  if #calls > 0 then lap("Templates and properties") end
 
+  -- One last curl run: remove replaced sources, close the undo group, select in Wwise.
+  local del = sources_before and replaced_sources(sources_before, parse_sources(got[sources_at] and got[sources_at][1]) or {}) or {}
+  local last = {}
+  for _, id in ipairs(del) do last[#last + 1] = { "ak.wwise.core.object.delete", { object = id } } end
+  last[#last + 1] = { "ak.wwise.core.undo.endGroup", { displayName = "Wwise Tool from REAPER" } }
   if s.select_in_wwise and #ids > 0 then
-    status("Selecting in Wwise...")
-    M.waapi("ak.wwise.ui.commands.execute", { command = "FindInProjectExplorerSyncGroup1", objects = ids })
-    lap("Select in Wwise")
+    last[#last + 1] = { "ak.wwise.ui.commands.execute", { command = "FindInProjectExplorerSyncGroup1", objects = ids } }
   end
+  status("Finishing in Wwise...")
+  got = M.waapi_many(last)
+  local removed = 0
+  for i = 1, #del do if got[i] and got[i][1] then removed = removed + 1 end end
+  if removed > 0 then
+    summary.notes = summary.notes or {}
+    summary.notes[#summary.notes + 1] = string.format("Removed %d older duplicate audio source%s.", removed, removed == 1 and "" or "s")
+  end
+  lap("Finish in Wwise")
 
   -- Clean up temp renders (Wwise copied them into Originals).
   for _, e in ipairs(plan.entries) do if e.temp and e.file then os.remove(e.file) end end

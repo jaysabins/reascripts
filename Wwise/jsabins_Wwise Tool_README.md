@@ -6,7 +6,7 @@ Wwise Tool is a free REAPER script by Jay Sabins, written in Lua with a ReaImGui
 
 ## Features
 
-- **Fast transfers.** Untouched WAV items import straight from disk with no render. Edited items render together in one pass. Everything goes to Wwise in a single import call.
+- **Fast transfers.** Untouched WAV items import straight from disk with no render. Edited items render together in one pass. Everything goes to Wwise in a single import call, and the other calls to Wwise (templates, streaming, loop, Initial Delay, undo, selecting) are grouped into a few curl runs. While it runs, the Transfer button shows the step under way (Rendering, Importing...).
 - **Send items or renders.** Send the selected items, or everything your REAPER render settings produce (regions, stems, region matrix).
 - **Folder items.** An empty item on a folder track renders the folder's mix over that time range.
 - **Automatic mono or stereo.** Rendered Sounds whose left and right channels are the same are imported as mono, folder items included. You can force Mono or Stereo for any Sound or container from the preview.
