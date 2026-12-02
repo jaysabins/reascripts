@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="Jay Sabins Scripts" commit="00c120f5a0a0e77f37959c89f4d11a15262d16c3">
+<index version="1" name="Jay Sabins Scripts" commit="9201f44fa04df52e6dd31a03176228b828899a24">
   <category name="Batch Tools">
     <reapack name="jsabins_Folder_Batch.lua" type="script" desc="Folder Batch Processor">
       <metadata>
@@ -149,6 +149,11 @@ A region named like the shot's original region (1P -> 3P) is added around the 3P
 The 3P track group is made the first time and reused after that, so running it on more shots doesn't create more tracks.
 Fixed layers coming out staggered: items are now collected before anything moves.]]></changelog>
         <source main="main">https://github.com/jaysabins/reascripts/raw/a454f85c3cb72ae8a3f5f74f29c2022ea83ef7c0/Items/jsabins_GunKit_Make%203P%20from%201P.lua</source>
+      </version>
+      <version name="2.0.1" author="Jay Sabins" time="2026-12-02T21:23:32Z">
+        <changelog><![CDATA[Several folder items selected inside one region (a burst) are now copied as one sound with one 3P region, instead of one region per shot.
+No more "no Pre track found" message; a group without Pre is fine.]]></changelog>
+        <source main="main">https://github.com/jaysabins/reascripts/raw/9201f44fa04df52e6dd31a03176228b828899a24/Items/jsabins_GunKit_Make%203P%20from%201P.lua</source>
       </version>
     </reapack>
     <reapack name="jsabins_GunKit_RPM.lua" type="script" desc="GunKit RPM (respace folder items by rounds per minute)">
