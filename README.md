@@ -42,6 +42,9 @@ https://github.com/jaysabins/reascripts/raw/main/index.xml
 - **Loudness Analyzer (language folders)**: measures LUFS and RMS across the project's `_Raw` language folders and writes a CSV. Requires SWS. Based on a script by Daniel Petras.
 - **Loudness Analyzer (selected items)**: measures LUFS, true peak and RMS of selected items without touching the project. Requires SWS. Based on a script by Daniel Petras.
 
+**MIDI**
+- **Scale MIDI**: keeps the notes you play on a MIDI keyboard in a key. Pick a root note and a scale (Major, the minors, the modes, pentatonics, Blues and more, or click keys on the keyboard picture to make your own), and every note outside the scale comes out as the nearest note in it (or always down, always up, or muted), with Transpose and Fold. A small JSFX does the live remapping; the script writes it into REAPER's Effects folder for you, adds it to the selected tracks as Input FX (what's recorded is already in key) or Track FX (records what you played, you hear it in key), and keeps every track in the same key. Shows the last note you played and where it went, and each track's status (armed, monitoring, MIDI input) with a Fix button. The key is saved with the project. Same look as Wwise Tool, with its own Appearance settings. Requires ReaImGui. Guide: [Scale MIDI README](MIDI/jsabins_Scale_MIDI_README.md).
+
 **Rename**
 - **Name items by track and number them per region**: renames items to their track name plus a counter (`Footsteps_01`, `Footsteps_02`...), restarting at 01 in each region and counting each track separately. Works on folder/empty items too.
 - **Name folder items by track and number them per region**: the same naming, but for folder items only. Renames the folder items and leaves their child items alone even when they're selected too, so NVK Folder Items' auto-select can stay on (same folder-item rule as Wwise Tool's Folder items source).
